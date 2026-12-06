@@ -65,6 +65,7 @@ function selectedIndex(){return state.level===0?state.catPick:state.focus;}
 function clampChoices(){if(!state.tabs.length)return;state.level=Number(state.level)===0?0:2;state.tab=Math.max(1,Math.min(state.tabs.length,Number(state.tab)||1));state.catPick=Math.max(1,Math.min(state.tabs.length+(state.level===0?31:0),Number(state.catPick)||state.tab));const gs=groups();state.group=Math.max(1,Math.min(gs.length,Number(state.group)||1));state.groupPick=Math.max(1,Math.min(gs.length,Number(state.groupPick)||state.group));}
 function firstFeature(){const r=menuRows().find(selectable);state.focus=r?r.index:1}
 function previewLabel(txt){const p=String(txt).split('|').map(x=>x.trim());return p.length>=4?p.slice(1).join('  ·  '):String(txt)}
+function sliderPercent(r){const min=Number(r.min??0),max=Number(r.max??23),value=Number(r.numericValue??r.placeholder??0);if(!Number.isFinite(min)||!Number.isFinite(max)||!Number.isFinite(value)||max<=min)return 0;return Math.round(Math.max(0,Math.min(1,(value-min)/(max-min)))*100)}
 function syncHudStatus(element,status){
  if(!element)return;
  const value=String(status||'').toUpperCase();
@@ -116,7 +117,7 @@ function render(force=false){if(footerCaption)footerCaption.textContent=state.le
    if(r.type==='input'){const inp=make('input');inp.dataset.index=r.index;inp.placeholder=String(r.placeholder||'');inp.value=String(r.value||'');inp.readOnly=true;inp.setAttribute('aria-label',r.label||'Input');inp.autocomplete='off';inp.spellcheck=false;d.append(inp)}
    else if(r.type==='toggle')d.append(make('span','item-right pill',r.value?'ON':'OFF'));
    else if(r.type==='choice')d.append(make('span','item-right choice','‹ '+(r.value||'')+' ›'));
-   else if(r.type==='slider'){const wrap=make('span','item-right slider');const track=make('span','slider-track');const fill=make('span','slider-fill');const hour=Math.max(0,Math.min(23,parseInt(r.placeholder,10)||0));fill.style.width=Math.round(hour/23*100)+'%';track.append(fill);wrap.append(track,make('span','slider-label',r.value||''));d.append(wrap)}
+   else if(r.type==='slider'){const wrap=make('span','item-right slider');const track=make('span','slider-track');const fill=make('span','slider-fill');fill.style.width=sliderPercent(r)+'%';track.append(fill);wrap.append(track,make('span','slider-label',r.value||''));d.append(wrap)}
    else d.append(make('span','item-right','›'));}
   ui.rows.appendChild(d)}ui.rows.scrollTop=0;
  }
@@ -126,7 +127,7 @@ function render(force=false){if(footerCaption)footerCaption.textContent=state.le
   d.classList.toggle('on',r.type==='toggle'&&!!r.value);
   if(r.type==='toggle'){const p=d.querySelector('.pill');if(p)p.textContent=r.value?'ON':'OFF'}
   if(r.type==='choice'){const c=d.querySelector('.choice');if(c){const v='‹ '+(r.value||'')+' ›';if(c.textContent!==v)c.textContent=v}}
-  if(r.type==='slider'){const lab=d.querySelector('.slider-label');if(lab&&lab.textContent!==String(r.value||''))lab.textContent=String(r.value||'');const fill=d.querySelector('.slider-fill');if(fill){const hour=Math.max(0,Math.min(23,parseInt(r.placeholder,10)||0));fill.style.width=Math.round(hour/23*100)+'%'}}
+  if(r.type==='slider'){const lab=d.querySelector('.slider-label');if(lab&&lab.textContent!==String(r.value||''))lab.textContent=String(r.value||'');const fill=d.querySelector('.slider-fill');if(fill){fill.style.width=sliderPercent(r)+'%'}}
   if(r.type==='input'){const input=d.querySelector('input');if(input){input.readOnly=state.editing!==ix;if(document.activeElement!==input&&input.value!==String(r.value||''))input.value=String(r.value||'')}}
   if(d.classList.contains('preview-row')){const p=d.querySelector('.preview-description');const value=previewLabel(r.label);if(p&&p.textContent!==value)p.textContent=value}
  }
@@ -714,6 +715,8 @@ body.m459-on-home #menu-path{display:none!important}
  #m459-spectators .hud-admin{font-size:10px;color:#c58aff;font-weight:bold;letter-spacing:.4px}
  #m459-spectators .hud-empty{padding:9px 10px;color:#aaa2b7;font-size:11px;line-height:17px}
  #m459-spectators .hud-role-unknown{color:#99909f;font-size:9px;font-weight:normal}
+ #m459-aim-fov{pointer-events:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);border:2px solid #c58aff;border-radius:50%;box-sizing:border-box;background:transparent;z-index:1050}
+ #m459-aim-fov[hidden]{display:none!important}
  #m459-freecam-hud{inset:0;text-align:center;text-shadow:0 1px 3px #000,0 0 3px #000}
  #m459-freecam-hud .m459-freecam-crosshair{position:absolute;top:49%;left:50%;transform:translate(-50%,-50%);font-size:20px;line-height:1}
  #m459-freecam-hud .m459-freecam-options{position:absolute;top:78%;left:50%;transform:translateX(-50%);width:min(480px,90vw);display:grid;gap:.5vh}
@@ -723,11 +726,19 @@ body.m459-on-home #menu-path{display:none!important}
  document.head.appendChild(style);
  const cam=make('div');cam.id='m459-freecam-hud';cam.hidden=true;
  const list=make('div');list.id='m459-spectators';list.hidden=true;
- document.body.append(cam,list);
+ const aim=make('div');aim.id='m459-aim-fov';aim.hidden=true;
+ document.body.append(cam,list,aim);
  let lastMessage=0;
  function update(data){
   if(!data||typeof data!=='object')return;
   lastMessage=Date.now();
+  if(data.aim){
+   const cfg=data.aim, size=Number(cfg.radius);
+   const radius=Number.isFinite(size)?Math.max(5,Math.min(45,size)):15;
+   aim.hidden=cfg.visible!==true;
+   aim.style.width=(radius*2)+'vh';aim.style.height=(radius*2)+'vh';
+   aim.style.borderColor=typeof cfg.color==='string'&&/^#[0-9a-fA-F]{6}$/.test(cfg.color)?cfg.color:'#c58aff';
+  }
   if(data.freecam){
    const fc=data.freecam, options=Array.isArray(fc.options)?fc.options.slice(0,10):[];
    cam.hidden=fc.visible!==true||options.length===0;cam.replaceChildren();
@@ -764,7 +775,7 @@ body.m459-on-home #menu-path{display:none!important}
   }
  }
  window.addEventListener('message',event=>{if(event.data&&event.data.action==='m459Overlays')update(event.data)});
- setInterval(()=>{if(Date.now()-lastMessage>2500){cam.hidden=true;list.hidden=true}},500);
+ setInterval(()=>{if(Date.now()-lastMessage>2500){cam.hidden=true;list.hidden=true;aim.hidden=true}},500);
  window.M459OverlayHud={update};
 })();
 
