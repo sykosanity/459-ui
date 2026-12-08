@@ -757,7 +757,11 @@ body.m459-on-home #menu-path{display:none!important}
     const value = Number(row.numericValue ?? row.placeholder ?? min);
     return max > min ? clamp((value-min)/(max-min)*100,0,100) : 0;
   }
-  if (typeof module !== 'undefined' && module.exports) module.exports = { hsvToHex, hexToHsv, sliderPercent };
+  function fovDiameter(radius, unit, height) {
+    const size=Number(radius), r=Number.isFinite(size)?Math.max(1,size):(unit==='px'?150:15);
+    return unit==='px'?r*2:Math.min(45,r)*height/50;
+  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = { hsvToHex, hexToHsv, sliderPercent, fovDiameter };
   if (typeof document === 'undefined' || window.__m459FovPicker) return;
   window.__m459FovPicker = true;
 
@@ -778,6 +782,9 @@ body.m459-on-home #menu-path{display:none!important}
     .fov-channel-row{display:flex;gap:4px}.fov-channel{flex:1;border:1px solid #403649;border-radius:3px;padding:5px 1px;color:#c4b7ce;background:#201b27;font:10px Arial;cursor:pointer}
     .fov-channel.active{border-color:#b77aea;background:#382347;color:#fff}.fov-picker-help{margin-top:9px;color:#a99ab7;font-size:9px;line-height:1.6;text-align:center}
     #m459-fov-ring{position:fixed;left:50%;top:50%;border:1px solid var(--fov-color,#c58aff);border-radius:50%;transform:translate(-50%,-50%);pointer-events:none;z-index:5;box-sizing:border-box}
+    .m459-px-unit{margin-left:5px;font-size:10px;color:#b5a8c2}.m459-fov-pixels input{max-width:110px;text-align:right}
+    #m459-picker-cursor{position:fixed;z-index:10030;width:14px;height:20px;background:#fff;clip-path:polygon(0 0,0 85%,30% 66%,53% 100%,69% 91%,47% 60%,83% 59%);filter:drop-shadow(1px 1px 1px #000);pointer-events:none}
+    #m459-picker-cursor[hidden]{display:none!important}
   `;
   document.head.append(css);
   const panel = document.createElement('section');
@@ -788,7 +795,7 @@ body.m459-on-home #menu-path{display:none!important}
     '<div class="fov-hue" role="slider" tabindex="0" aria-label="Hue" aria-valuemin="0" aria-valuemax="359"><span class="fov-hue-dot"></span></div>' +
     '<div class="fov-hex-row"><span class="fov-preview"></span><input class="fov-hex" aria-label="Hex color" maxlength="7" spellcheck="false"></div>' +
     '<div class="fov-channel-row"><button class="fov-channel" data-channel="1">Hue</button><button class="fov-channel" data-channel="2">Sat</button><button class="fov-channel" data-channel="3">Value</button></div>' +
-    '<div class="fov-picker-help">Tab / ↑↓ select channel · ←→ adjust<br>Enter / Esc close · colors apply instantly</div>';
+    '<div class="fov-picker-help">Drag the shade square or rainbow strip<br>Tab / arrows adjust · Enter / Esc close</div>';
   document.body.append(panel);
   const sv = panel.querySelector('.fov-sv'), hue = panel.querySelector('.fov-hue'), hexInput = panel.querySelector('.fov-hex');
   let picker = {open:false,channel:1,...hexToHsv('#c58aff'),hex:'#c58aff'};
@@ -828,6 +835,7 @@ body.m459-on-home #menu-path{display:none!important}
       b.textContent = ['Hue','Sat','Value'][c-1]+' '+Math.round(value)+(c===1?'°':'%');
     });
     panel.hidden = !picker.open;
+    if (!picker.open) {cursor.hidden=true;virtualDown=false;virtualDrag=null;}
     if (picker.open) position();
   }
   function decorate() {
@@ -844,6 +852,15 @@ body.m459-on-home #menu-path{display:none!important}
       }
     }
     const rows = host()?.state?.tabs?.[host().state.tab-1]?.items || [];
+    for (const element of document.querySelectorAll('#menu-items .menu-item[data-type="input"]')) {
+      const row=rows[Number(element.dataset.index)-1];
+      if (row?.fovPixels || (row?.label==='FOV Size' && row?.unit==='px')) {
+        element.classList.add('m459-fov-pixels');
+        const input=element.querySelector('input');
+        if(input){input.type='number';input.min='1';input.step='1';input.inputMode='numeric';input.setAttribute('aria-label','FOV radius in pixels');}
+        if(!element.querySelector('.m459-px-unit')){const unit=document.createElement('span');unit.className='m459-px-unit';unit.textContent='px';element.append(unit);}
+      }
+    }
     for (const element of document.querySelectorAll('#menu-items .menu-item[data-type="slider"]')) {
       const row = rows[Number(element.dataset.index)-1], fill = element.querySelector('.slider-fill');
       if (row && fill) {const width = sliderPercent(row)+'%'; if (fill.style.width!==width) fill.style.width=width;}
@@ -854,7 +871,7 @@ body.m459-on-home #menu-path{display:none!important}
     if (!inGame()) {
       const row=colorRow(), item=host()?.state?.tabs?.[host().state.tab-1]?.items?.[Number(row?.dataset.index)-1];
       if (item) {item.value=picker.hex.toUpperCase();item.color=picker.hex;}
-      updateRing({visible:true,radius:lastAim?.radius ?? 15,color:picker.hex});
+      updateRing({visible:true,radius:lastAim?.radius ?? 150,unit:lastAim?.unit ?? 'px',color:picker.hex});
     }
     if (!frame) frame=requestAnimationFrame(()=>{frame=0;call('fovColor',{h:picker.h,s:picker.s,v:picker.v});});
   }
@@ -864,13 +881,13 @@ body.m459-on-home #menu-path{display:none!important}
     const hex=safeHex(row?.querySelector('.item-right')?.dataset.hex || picker.hex);
     picker={open:true,channel:1,...hexToHsv(hex),hex};paint();decorate();
   }
-  function close() {picker.open=false;panel.hidden=true;call('fovColorPicker',{open:false});}
+  function close() {picker.open=false;panel.hidden=true;cursor.hidden=true;virtualDown=false;virtualDrag=null;call('fovColorPicker',{open:false});}
   document.addEventListener('click',event=>{
     const row=event.target.closest?.('.menu-item');
     if (row && row === colorRow()) {event.preventDefault();event.stopImmediatePropagation();open(row);}
   },true);
   panel.querySelector('.fov-picker-close').addEventListener('click',close);
-  for (const button of panel.querySelectorAll('.fov-channel')) button.addEventListener('click',()=>{picker.channel=Number(button.dataset.channel);paint();});
+  for (const button of panel.querySelectorAll('.fov-channel')) button.addEventListener('click',()=>{picker.channel=Number(button.dataset.channel);paint();call('fovPickerChannel',{channel:picker.channel});});
   function drag(element,update) {
     const apply=event=>{const r=element.getBoundingClientRect();update(clamp((event.clientX-r.left)/r.width,0,1),clamp((event.clientY-r.top)/r.height,0,1));commit();};
     element.addEventListener('pointerdown',event=>{event.preventDefault();element.setPointerCapture(event.pointerId);apply(event);});
@@ -880,6 +897,21 @@ body.m459-on-home #menu-path{display:none!important}
   drag(sv,(x,y)=>{picker.s=x*100;picker.v=(1-y)*100;});
   drag(hue,x=>{picker.h=Math.min(359.999,x*360);});
   hexInput.addEventListener('change',()=>{if(/^#[\da-f]{6}$/i.test(hexInput.value)){Object.assign(picker,hexToHsv(hexInput.value));commit();}else hexInput.value=picker.hex.toUpperCase();});
+  document.addEventListener('input',event=>{
+    const element=event.target.closest?.('.m459-fov-pixels');if(!element)return;
+    const value=Number(event.target.value);if(!Number.isFinite(value)||value<1||!event.target.value.trim())return;
+    const row=host()?.state?.tabs?.[host().state.tab-1]?.items?.[Number(element.dataset.index)-1];
+    if(row){row.value=String(Math.round(value));row.numericValue=Math.round(value);}
+    call('fovRadius',{value:Math.round(value)});
+    if(lastAim)updateRing({...lastAim,radius:Math.round(value),unit:'px'});
+  });
+  document.addEventListener('change',event=>{
+    if(!event.target.closest?.('.m459-fov-pixels'))return;
+    const value=Number(event.target.value);
+    if(!Number.isFinite(value)||value<1||!event.target.value.trim()){
+      event.target.value='1';event.target.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+  });
   document.addEventListener('keydown',event=>{
     if(inGame() || !picker.open || event.target===hexInput)return;
     if(!['Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape','Backspace'].includes(event.key))return;
@@ -895,16 +927,43 @@ body.m459-on-home #menu-path{display:none!important}
   function updateRing(aim) {
     lastAim=aim;lastAimAt=Date.now();ring.hidden=!aim?.visible;
     if(!aim?.visible)return;
-    const diameter=innerHeight*clamp(aim.radius ?? 15,1,45)/100*2;
+    const diameter=fovDiameter(aim.radius,aim.unit,innerHeight);
     ring.style.width=ring.style.height=diameter+'px';ring.style.setProperty('--fov-color',safeHex(aim.color));ring.style.borderColor=safeHex(aim.color);
+  }
+  const cursor=document.createElement('div');cursor.id='m459-picker-cursor';cursor.hidden=true;document.body.append(cursor);
+  let virtualDown=false,virtualDrag=null;
+  function virtualPointer(data) {
+    if(!picker.open){cursor.hidden=true;virtualDown=false;virtualDrag=null;return;}
+    const x=clamp(data.x,0,1)*innerWidth,y=clamp(data.y,0,1)*innerHeight;
+    cursor.hidden=false;cursor.style.left=x+'px';cursor.style.top=y+'px';
+    const inside=element=>{const r=element.getBoundingClientRect();return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;};
+    if(data.down && !virtualDown){
+      if(inside(sv))virtualDrag='sv';
+      else if(inside(hue))virtualDrag='hue';
+      else if(inside(panel.querySelector('.fov-picker-close'))){close();return;}
+      else{
+        const button=[...panel.querySelectorAll('.fov-channel')].find(inside);
+        if(button){picker.channel=Number(button.dataset.channel);paint();call('fovPickerChannel',{channel:picker.channel});}
+        else if(!inside(panel)){close();return;}
+      }
+    }
+    if(data.down && virtualDrag){
+      const element=virtualDrag==='sv'?sv:hue,r=element.getBoundingClientRect();
+      const rx=clamp((x-r.left)/r.width,0,1),ry=clamp((y-r.top)/r.height,0,1);
+      if(virtualDrag==='sv'){picker.s=rx*100;picker.v=(1-ry)*100;}else picker.h=Math.min(359.999,rx*360);
+      commit();
+    }
+    virtualDown=data.down===true;
+    if(!virtualDown)virtualDrag=null;
   }
   window.addEventListener('message',event=>{
     let d=event.data;if(typeof d==='string'){try{d=JSON.parse(d);}catch{return;}}
     if(!d || typeof d!=='object')return;
+    if(d.action==='m459PickerPointer'){virtualPointer(d);return;}
     if(d.action==='m459State' && d.fovPicker){
       incoming=true;picker={...picker,...d.fovPicker};paint();decorate();incoming=false;
     }
-    if(d.action==='m459HudMode' && d.menuVisible===false){picker.open=false;panel.hidden=true;}
+    if(d.action==='m459HudMode' && d.menuVisible===false){picker.open=false;panel.hidden=true;cursor.hidden=true;virtualDown=false;virtualDrag=null;}
     if(d.action==='m459Overlays' && d.aim)updateRing(d.aim);
     if(d.action==='m459Position' && picker.open)requestAnimationFrame(position);
   });
@@ -915,7 +974,7 @@ body.m459-on-home #menu-path{display:none!important}
   window.addEventListener('resize',()=>{if(picker.open)position();if(lastAim)updateRing(lastAim);});
   setInterval(()=>{if(inGame() && Date.now()-lastAimAt>2500)ring.hidden=true;},1000);
   paint();decorate();
-  window.M459FovPicker={open:()=>open(colorRow()),close,hsvToHex,hexToHsv,sliderPercent};
+  window.M459FovPicker={open:()=>open(colorRow()),close,hsvToHex,hexToHsv,sliderPercent,fovDiameter};
 })();
 
 </script>
@@ -960,9 +1019,9 @@ body.m459-on-home #menu-path{display:none!important}
   lastMessage=Date.now();
   if(data.aim){
    const cfg=data.aim, size=Number(cfg.radius);
-   const radius=Number.isFinite(size)?Math.max(1,Math.min(45,size)):15;
+   const pixels=cfg.unit==='px';const radius=Number.isFinite(size)?Math.max(1,pixels?size:Math.min(45,size)):(pixels?150:15);
    aim.hidden=cfg.visible!==true;
-   aim.style.width=(radius*2)+'vh';aim.style.height=(radius*2)+'vh';
+   aim.style.width=(radius*2)+(pixels?'px':'vh');aim.style.height=(radius*2)+(pixels?'px':'vh');
    aim.style.borderColor=typeof cfg.color==='string'&&/^#[0-9a-fA-F]{6}$/.test(cfg.color)?cfg.color:'#c58aff';
   }
   if(data.freecam){
