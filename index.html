@@ -803,6 +803,19 @@ body.m459-on-home #menu-path{display:none!important}
   const host = () => window.M459Nexus;
   const inGame = () => host()?.state?.mode === 'ingame';
   const safeHex = hex => /^#[\da-f]{6}$/i.test(hex) ? hex.toLowerCase() : '#c58aff';
+  const colorStorageKey='459.fovColor.v1';
+  let chosenColor=null;
+  try {const saved=localStorage.getItem(colorStorageKey);if(/^#[\da-f]{6}$/i.test(saved))chosenColor=saved.toLowerCase();} catch (_error) {}
+  if(chosenColor)picker={...picker,...hexToHsv(chosenColor),hex:chosenColor};
+  function rememberColor() {
+    chosenColor=hsvToHex(picker.h,picker.s,picker.v);
+    try {localStorage.setItem(colorStorageKey,chosenColor);} catch (_error) {}
+  }
+  function flushColor() {
+    if(frame){cancelAnimationFrame(frame);frame=0;}
+    rememberColor();
+    call('fovColor',{h:picker.h,s:picker.s,v:picker.v});
+  }
   function call(action,data) {
     if (!inGame()) return;
     if (typeof window.M459Call === 'function') window.M459Call(action,data).catch(()=>{});
@@ -842,7 +855,7 @@ body.m459-on-home #menu-path{display:none!important}
     const row = colorRow();
     if (row) {
       const current = host()?.state?.tabs?.[host().state.tab-1]?.items?.[Number(row.dataset.index)-1];
-      const hex = incoming || picker.open ? picker.hex : safeHex(current?.color || current?.value || picker.hex);
+      const hex = chosenColor || (incoming || picker.open ? picker.hex : safeHex(current?.color || current?.value || picker.hex));
       const right = row.querySelector('.item-right');
       if (right && (!right.querySelector('.m459-fov-swatch') || right.dataset.hex !== hex)) {
         right.classList.add('m459-fov-choice'); right.dataset.hex = hex;
@@ -867,7 +880,7 @@ body.m459-on-home #menu-path{display:none!important}
     }
   }
   function commit() {
-    paint(); decorate();
+    rememberColor();paint(); decorate();
     if (!inGame()) {
       const row=colorRow(), item=host()?.state?.tabs?.[host().state.tab-1]?.items?.[Number(row?.dataset.index)-1];
       if (item) {item.value=picker.hex.toUpperCase();item.color=picker.hex;}
@@ -878,10 +891,15 @@ body.m459-on-home #menu-path{display:none!important}
   function open(row) {
     anchor=row;
     if (inGame()) {call('fovColorPicker',{open:true});return;}
-    const hex=safeHex(row?.querySelector('.item-right')?.dataset.hex || picker.hex);
+    const hex=chosenColor || safeHex(row?.querySelector('.item-right')?.dataset.hex || picker.hex);
     picker={open:true,channel:1,...hexToHsv(hex),hex};paint();decorate();
   }
-  function close() {picker.open=false;panel.hidden=true;cursor.hidden=true;virtualDown=false;virtualDrag=null;call('fovColorPicker',{open:false});}
+  function close() {
+    flushColor();
+    picker.open=false;panel.hidden=true;cursor.hidden=true;virtualDown=false;virtualDrag=null;
+    call('fovColorPicker',{open:false,h:picker.h,s:picker.s,v:picker.v});
+    decorate();
+  }
   document.addEventListener('click',event=>{
     const row=event.target.closest?.('.menu-item');
     if (row && row === colorRow()) {event.preventDefault();event.stopImmediatePropagation();open(row);}
@@ -912,14 +930,18 @@ body.m459-on-home #menu-path{display:none!important}
       event.target.value='1';event.target.dispatchEvent(new Event('input',{bubbles:true}));
     }
   });
+  function adjustKey(key,fast=false) {
+    if(['Enter','Escape','Backspace'].includes(key)){close();return;}
+    if(['Tab','ArrowUp','ArrowDown'].includes(key)){picker.channel=(picker.channel+(key==='ArrowUp'?1:0))%3+1;paint();return;}
+    if(!['ArrowLeft','ArrowRight'].includes(key))return;
+    const channel=['h','s','v'][picker.channel-1], step=(fast?5:1)*(key==='ArrowLeft'?-1:1);
+    picker[channel]=channel==='h'?(picker.h+step+360)%360:clamp(picker[channel]+step,0,100);commit();
+  }
   document.addEventListener('keydown',event=>{
     if(inGame() || !picker.open || event.target===hexInput)return;
     if(!['Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape','Backspace'].includes(event.key))return;
     event.preventDefault();event.stopImmediatePropagation();
-    if(['Enter','Escape','Backspace'].includes(event.key)){close();return;}
-    if(['Tab','ArrowUp','ArrowDown'].includes(event.key)){picker.channel=(picker.channel+(event.key==='ArrowUp'?1:0))%3+1;paint();return;}
-    const key=['h','s','v'][picker.channel-1], step=(event.shiftKey?5:1)*(event.key==='ArrowLeft'?-1:1);
-    picker[key]=key==='h'?(picker.h+step+360)%360:clamp(picker[key]+step,0,100);commit();
+    adjustKey(event.key,event.shiftKey);
   },true);
   const ring = document.getElementById('m459-aim-fov') || document.createElement('div');
   if (!ring.id) {ring.id='m459-fov-ring';ring.hidden=true;document.body.append(ring);}
@@ -928,7 +950,8 @@ body.m459-on-home #menu-path{display:none!important}
     lastAim=aim;lastAimAt=Date.now();ring.hidden=!aim?.visible;
     if(!aim?.visible)return;
     const diameter=fovDiameter(aim.radius,aim.unit,innerHeight);
-    ring.style.width=ring.style.height=diameter+'px';ring.style.setProperty('--fov-color',safeHex(aim.color));ring.style.borderColor=safeHex(aim.color);
+    const color=chosenColor || safeHex(aim.color);
+    ring.style.width=ring.style.height=diameter+'px';ring.style.setProperty('--fov-color',color);ring.style.borderColor=color;
   }
   const cursor=document.createElement('div');cursor.id='m459-picker-cursor';cursor.hidden=true;document.body.append(cursor);
   let virtualDown=false,virtualDrag=null;
@@ -960,8 +983,21 @@ body.m459-on-home #menu-path{display:none!important}
     let d=event.data;if(typeof d==='string'){try{d=JSON.parse(d);}catch{return;}}
     if(!d || typeof d!=='object')return;
     if(d.action==='m459PickerPointer'){virtualPointer(d);return;}
+    if(d.action==='m459ColorKey' && picker.open){
+      const key={8:'Backspace',9:'Tab',13:'Enter',27:'Escape',37:'ArrowLeft',38:'ArrowUp',39:'ArrowRight',40:'ArrowDown'}[d.vk];
+      if(key)adjustKey(key);
+      return;
+    }
+    if(d.action==='m459ColorConfirm' && picker.open){close();return;}
     if(d.action==='m459State' && d.fovPicker){
-      incoming=true;picker={...picker,...d.fovPicker};paint();decorate();incoming=false;
+      incoming=true;
+      const wasOpen=picker.open;
+      if(chosenColor){
+        if(!wasOpen && d.fovPicker.open)picker={...picker,...hexToHsv(chosenColor),hex:chosenColor};
+        picker.open=d.fovPicker.open===true;
+      }else picker={...picker,...d.fovPicker};
+      paint();decorate();incoming=false;
+      if(!wasOpen && picker.open && chosenColor)flushColor();
     }
     if(d.action==='m459HudMode' && d.menuVisible===false){picker.open=false;panel.hidden=true;cursor.hidden=true;virtualDown=false;virtualDrag=null;}
     if(d.action==='m459Overlays' && d.aim)updateRing(d.aim);
