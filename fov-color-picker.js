@@ -55,7 +55,7 @@
     #menu-items .m459-fov-pixels .m459-fov-range::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:4px;height:13px;border:0;border-radius:1px;background:var(--ui-main,#a65aff);box-shadow:0 0 3px #0007;cursor:ew-resize}
     #menu-items .m459-fov-pixels .m459-fov-range::-moz-range-thumb{width:4px;height:13px;border:0;border-radius:1px;background:var(--ui-main,#a65aff)}
     #menu-items .m459-fov-pixels .m459-fov-range:focus-visible{outline:1px solid #d6b9ed;outline-offset:3px}
-    #m459-picker-cursor{position:fixed;z-index:10030;width:14px;height:20px;background:#fff;clip-path:polygon(0 0,0 85%,30% 66%,53% 100%,69% 91%,47% 60%,83% 59%);filter:drop-shadow(1px 1px 1px #000);pointer-events:none}
+    #m459-picker-cursor{position:fixed;z-index:2147483647;width:9px;height:13px;background:#fff;clip-path:polygon(0 0,0 85%,30% 66%,53% 100%,69% 91%,47% 60%,83% 59%);filter:drop-shadow(1px 1px 1px #000);pointer-events:none}
     #m459-picker-cursor[hidden]{display:none!important}
   `;
   document.head.append(css);
@@ -71,7 +71,7 @@
   document.body.append(panel);
   const sv = panel.querySelector('.fov-sv'), hue = panel.querySelector('.fov-hue'), hexInput = panel.querySelector('.fov-hex');
   let picker = {open:false,channel:1,...hexToHsv('#c58aff'),hex:'#c58aff'};
-  let anchor, frame = 0, incoming = false;
+  let anchor, frame = 0, incoming = false, lastLocalEdit = 0;
   const host = () => window.M459Nexus;
   const inGame = () => host()?.state?.mode === 'ingame';
   const safeHex = hex => /^#[\da-f]{6}$/i.test(hex) ? hex.toLowerCase() : '#c58aff';
@@ -168,7 +168,9 @@
     }
   }
   function commit() {
+    lastLocalEdit=Date.now();
     rememberColor();paint(); decorate();
+    if(lastAim)updateRing({...lastAim,color:picker.hex});
     if (!inGame()) {
       const row=colorRow(), item=host()?.state?.tabs?.[host().state.tab-1]?.items?.[Number(row?.dataset.index)-1];
       if (item) {item.value=picker.hex.toUpperCase();item.color=picker.hex;}
@@ -194,11 +196,14 @@
   },true);
   panel.querySelector('.fov-picker-close').addEventListener('click',close);
   for (const button of panel.querySelectorAll('.fov-channel')) button.addEventListener('click',()=>{picker.channel=Number(button.dataset.channel);paint();call('fovPickerChannel',{channel:picker.channel});});
+  let nativeDragging=false;
   function drag(element,update) {
     const apply=event=>{const r=element.getBoundingClientRect();update(clamp((event.clientX-r.left)/r.width,0,1),clamp((event.clientY-r.top)/r.height,0,1));commit();};
-    element.addEventListener('pointerdown',event=>{event.preventDefault();element.setPointerCapture(event.pointerId);apply(event);});
+    element.addEventListener('pointerdown',event=>{event.preventDefault();nativeDragging=true;element.setPointerCapture(event.pointerId);apply(event);});
     element.addEventListener('pointermove',event=>{if(element.hasPointerCapture(event.pointerId))apply(event);});
-    element.addEventListener('pointerup',event=>{if(element.hasPointerCapture(event.pointerId)){apply(event);element.releasePointerCapture(event.pointerId);}});
+    element.addEventListener('lostpointercapture',()=>{nativeDragging=false;});
+    element.addEventListener('pointercancel',()=>{nativeDragging=false;});
+    element.addEventListener('pointerup',event=>{if(element.hasPointerCapture(event.pointerId)){apply(event);nativeDragging=false;element.releasePointerCapture(event.pointerId);}});
   }
   drag(sv,(x,y)=>{picker.s=x*100;picker.v=(1-y)*100;});
   drag(hue,x=>{picker.h=Math.min(359.999,x*360);});
@@ -264,9 +269,9 @@
     sizeDown=data.down===true;
   }
   function virtualPointer(data) {
-    if(!picker.open){cursor.hidden=true;virtualDown=false;virtualDrag=null;sizePointer(data);return;}
     const x=clamp(data.x,0,1)*innerWidth,y=clamp(data.y,0,1)*innerHeight;
-    cursor.hidden=data.nativeCursor===true;cursor.style.left=x+'px';cursor.style.top=y+'px';
+    cursor.hidden=data.nativeCursor===true || (!picker.open && !data.slider);cursor.style.left=x+'px';cursor.style.top=y+'px';
+    if(!picker.open){virtualDown=false;virtualDrag=null;sizePointer(data);return;}
     const inside=element=>{const r=element.getBoundingClientRect();return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;};
     if(data.down && !virtualDown){
       if(inside(sv))virtualDrag='sv';
@@ -299,13 +304,13 @@
     if(d.action==='m459ColorConfirm' && picker.open){close();return;}
     if(d.action==='m459State' && d.fovPicker){
       incoming=true;
-      const wasOpen=picker.open;
-      if(chosenColor){
-        if(!wasOpen && d.fovPicker.open)picker={...picker,...hexToHsv(chosenColor),hex:chosenColor};
-        picker.open=d.fovPicker.open===true;
-      }else picker={...picker,...d.fovPicker};
+      // Host keyboard changes are authoritative; local storage is only a default.
+      // Ignore delayed color echoes while dragging or awaiting a local edit's reply.
+      if(!virtualDown && !nativeDragging && Date.now()-lastLocalEdit>200){
+        picker={...picker,...d.fovPicker};
+        rememberColor();
+      }else picker.open=d.fovPicker.open===true;
       paint();decorate();incoming=false;
-      if(!wasOpen && picker.open && chosenColor)flushColor();
     }
     if(d.action==='m459HudMode' && d.menuVisible===false){picker.open=false;panel.hidden=true;cursor.hidden=true;virtualDown=false;virtualDrag=null;sizeDown=false;sizeDragging=false;const range=document.querySelector('.m459-fov-range');if(range)range.dataset.dragging='false';}
     if(d.action==='m459Overlays' && d.aim)updateRing(d.aim);
@@ -318,5 +323,5 @@
   window.addEventListener('resize',()=>{if(picker.open)position();if(lastAim)updateRing(lastAim);});
   setInterval(()=>{if(inGame() && Date.now()-lastAimAt>2500)ring.hidden=true;},1000);
   paint();decorate();
-  window.M459FovPicker={build:49,open:()=>open(colorRow()),close,hsvToHex,hexToHsv,sliderPercent,fovDiameter,radiusSliderMax};
+  window.M459FovPicker={build:50,updateRing,open:()=>open(colorRow()),close,hsvToHex,hexToHsv,sliderPercent,fovDiameter,radiusSliderMax};
 })();
