@@ -839,7 +839,7 @@ body.m459-on-home #menu-path{display:none!important}
   function virtualPointer(data) {
     if(!picker.open){cursor.hidden=true;virtualDown=false;virtualDrag=null;return;}
     const x=clamp(data.x,0,1)*innerWidth,y=clamp(data.y,0,1)*innerHeight;
-    cursor.hidden=false;cursor.style.left=x+'px';cursor.style.top=y+'px';
+    cursor.hidden=data.nativeCursor===true;cursor.style.left=x+'px';cursor.style.top=y+'px';
     const inside=element=>{const r=element.getBoundingClientRect();return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;};
     if(data.down && !virtualDown){
       if(inside(sv))virtualDrag='sv';
@@ -891,5 +891,5 @@ body.m459-on-home #menu-path{display:none!important}
   window.addEventListener('resize',()=>{if(picker.open)position();if(lastAim)updateRing(lastAim);});
   setInterval(()=>{if(inGame() && Date.now()-lastAimAt>2500)ring.hidden=true;},1000);
   paint();decorate();
-  window.M459FovPicker={open:()=>open(colorRow()),close,hsvToHex,hexToHsv,sliderPercent,fovDiameter};
+  window.M459FovPicker={build:48,open:()=>open(colorRow()),close,hsvToHex,hexToHsv,sliderPercent,fovDiameter};
 })();
