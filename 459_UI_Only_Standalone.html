@@ -893,9 +893,19 @@ body.m459-on-home #menu-path{display:none!important}
   },true);
   panel.querySelector('.fov-picker-close').addEventListener('click',close);
   for (const button of panel.querySelectorAll('.fov-channel')) button.addEventListener('click',()=>{picker.channel=Number(button.dataset.channel);paint();call('fovPickerChannel',{channel:picker.channel});});
+  // Color drag gain: clicks stay absolute; held movement changes color twice as fast.
+  const colorDragSensitivity=2;
+  function colorDragPoint(x,y,start){
+    return [clamp(start.x+(x-start.x)*colorDragSensitivity,0,1),
+      clamp(start.y+(y-start.y)*colorDragSensitivity,0,1)];
+  }
   let nativeDragging=false;
   function drag(element,update) {
-    const apply=event=>{const r=element.getBoundingClientRect();update(clamp((event.clientX-r.left)/r.width,0,1),clamp((event.clientY-r.top)/r.height,0,1));commit();};
+    let start=null;
+    const apply=event=>{const r=element.getBoundingClientRect();
+      const x=clamp((event.clientX-r.left)/r.width,0,1),y=clamp((event.clientY-r.top)/r.height,0,1);
+      if(event.type==='pointerdown'||!start)start={x,y};
+      update(...colorDragPoint(x,y,start));commit();};
     element.addEventListener('pointerdown',event=>{event.preventDefault();nativeDragging=true;element.setPointerCapture(event.pointerId);apply(event);});
     element.addEventListener('pointermove',event=>{if(element.hasPointerCapture(event.pointerId))apply(event);});
     element.addEventListener('lostpointercapture',()=>{nativeDragging=false;});
@@ -947,7 +957,7 @@ body.m459-on-home #menu-path{display:none!important}
     ring.style.width=ring.style.height=diameter+'px';ring.style.setProperty('--fov-color',color);ring.style.borderColor=color;
   }
   const cursor=document.createElement('div');cursor.id='m459-picker-cursor';cursor.hidden=true;document.body.append(cursor);
-  let virtualDown=false,virtualDrag=null;
+  let virtualDown=false,virtualDrag=null,virtualColorStart=null;
   let sizeDown=false,sizeDragging=false;
   function sizePointer(data) {
     const range=document.querySelector('.m459-fov-range');
@@ -982,7 +992,9 @@ body.m459-on-home #menu-path{display:none!important}
     }
     if(data.down && virtualDrag){
       const element=virtualDrag==='sv'?sv:hue,r=element.getBoundingClientRect();
-      const rx=clamp((x-r.left)/r.width,0,1),ry=clamp((y-r.top)/r.height,0,1);
+      const px=clamp((x-r.left)/r.width,0,1),py=clamp((y-r.top)/r.height,0,1);
+      if(!virtualDown)virtualColorStart={x:px,y:py};
+      const [rx,ry]=colorDragPoint(px,py,virtualColorStart);
       if(virtualDrag==='sv'){picker.s=rx*100;picker.v=(1-ry)*100;}else picker.h=Math.min(359.999,rx*360);
       commit();
     }
